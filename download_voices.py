@@ -149,12 +149,15 @@ def main():
             print(f"[{i+1}/{count}] Triggering stream for: {filename} (msg_id={msg_id})")
             play_btn = group.locator("div.audio-toggle.audio-ico").first
             play_btn.scroll_into_view_if_needed()
+            time.sleep(0.3)
             play_btn.click()
 
-            # Wait up to 10s for the /stream/ request to be captured
-            for _ in range(20):
+            # Wait up to 15s for the /stream/ request to be captured; retry click once if needed
+            for attempt in range(30):
                 if msg_id in captured_streams:
                     break
+                if attempt == 10:
+                    play_btn.click()
                 time.sleep(0.5)
 
             if msg_id not in captured_streams:
@@ -174,6 +177,7 @@ def main():
             close_btn = page.locator("button.pinned-audio-close").first
             if close_btn.count() > 0:
                 close_btn.click()
+                time.sleep(1.0)
 
         print("Done!")
         context.close()
