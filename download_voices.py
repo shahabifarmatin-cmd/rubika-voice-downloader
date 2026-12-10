@@ -38,25 +38,35 @@ def download_via_stream(page, stream_url: str, total_size: int, out_path: Path):
     with open(out_path, "wb") as f:
         while downloaded < total_size:
             end = min(downloaded + chunk_size - 1, total_size - 1)
-            b64_chunk = page.evaluate(
-                """async ({ url, start, end }) => {
-                    const res = await fetch(url, {
-                        headers: { 'Range': `bytes=${start}-${end}` }
-                    });
-                    if (!res.ok && res.status !== 206) {
-                        throw new Error(`HTTP ${res.status}`);
-                    }
-                    const buf = await res.arrayBuffer();
-                    const bytes = new Uint8Array(buf);
-                    let binary = '';
-                    const step = 8192;
-                    for (let i = 0; i < bytes.length; i += step) {
-                        binary += String.fromCharCode(...bytes.subarray(i, i + step));
-                    }
-                    return btoa(binary);
-                }""",
-                {"url": stream_url, "start": downloaded, "end": end},
-            )
+            b64_chunk = None
+            last_err = None
+            for attempt in range(3):
+                try:
+                    b64_chunk = page.evaluate(
+                        """async ({ url, start, end }) => {
+                            const res = await fetch(url, {
+                                headers: { 'Range': `bytes=${start}-${end}` }
+                            });
+                            if (!res.ok && res.status !== 206) {
+                                throw new Error(`HTTP ${res.status}`);
+                            }
+                            const buf = await res.arrayBuffer();
+                            const bytes = new Uint8Array(buf);
+                            let binary = '';
+                            const step = 8192;
+                            for (let i = 0; i < bytes.length; i += step) {
+                                binary += String.fromCharCode(...bytes.subarray(i, i + step));
+                            }
+                            return btoa(binary);
+                        }""",
+                        {"url": stream_url, "start": downloaded, "end": end},
+                    )
+                    break
+                except Exception as e:
+                    last_err = e
+                    time.sleep(1.5)
+            if b64_chunk is None:
+                raise last_err
             raw = base64.b64decode(b64_chunk)
             if not raw:
                 break
@@ -147,18 +157,23 @@ def main():
                     break
                 time.sleep(0.5)
 
-            # Pause playback so it doesn't keep playing
-            close_btn = page.locator("button.pinned-audio-close").first
-            if close_btn.count() > 0:
-                close_btn.click()
-
             if msg_id not in captured_streams:
                 print(f"   [!] Could not capture stream URL for {filename}, skipping.")
                 continue
 
             stream_url, file_size = captured_streams[msg_id]
             print(f"   Downloading {file_size / (1024*1024):.2f} MB -> {out_path}")
-            download_via_stream(page, stream_url, file_size, out_path)
+            try:
+                download_via_stream(page, stream_url, file_size, out_path)
+            except Exception as e:
+                print(f"\n   [!] Failed downloading {filename}: {e}")
+                if out_path.exists():
+                    out_path.unlink()
+
+            # Pause/close playback after download finishes
+            close_btn = page.locator("button.pinned-audio-close").first
+            if close_btn.count() > 0:
+                close_btn.click()
 
         print("Done!")
         context.close()
